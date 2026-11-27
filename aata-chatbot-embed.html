@@ -1908,6 +1908,10 @@ function renderMessage(role, text) {
   // Handle [CHECK_STATUS]{"email":"..."} marker — a student asked to check
   // their enrollment status in plain chat (not via the quick button). Run
   // the same live Salesforce lookup + status card the button flow uses.
+  // The model occasionally emits the marker with an EMPTY email, sometimes
+  // mid-message, while it is still asking for the address. That can never be
+  // a real lookup, so drop it rather than show raw marker text to the user.
+  remaining = remaining.replace(/\[CHECK_STATUS\]\s*\{\s*"email"\s*:\s*""\s*\}/g, "").replace(/\n{3,}/g, "\n\n").trim();
   const statusMatch = remaining.match(/\[CHECK_STATUS\]\s*(\{[\s\S]*?\})\s*$/);
   if (statusMatch) {
     const before = remaining.slice(0, statusMatch.index).trim();
