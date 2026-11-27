@@ -610,7 +610,8 @@
     display: flex;
     gap: 8px;
   }
-  .email-capture-box input[type="email"] {
+  .email-capture-box input[type="email"],
+  .email-capture-box input[type="text"] {
     flex: 1;
     padding: 8px 14px;
     border: 1px solid var(--border-input);
@@ -620,7 +621,8 @@
     font-size: 13px;
     outline: none;
   }
-  .email-capture-box input[type="email"]:focus {
+  .email-capture-box input[type="email"]:focus,
+  .email-capture-box input[type="text"]:focus {
     border-color: var(--aata-cyan);
     box-shadow: 0 0 0 3px rgba(0,174,239,0.12);
   }
@@ -1492,7 +1494,61 @@ async function submitStatusCheck() {
 // Core status lookup + card render. Called by the "Check my enrollment
 // status" button flow (with a reenable callback for its email input) AND
 // by the [CHECK_STATUS] marker when a student asks in plain chat.
-async function runStatusCheck(email, reenable) {
+//
+// IDENTITY CHECK: the server releases details only with the last 4 digits of
+// the phone number on file. An email alone used to return a student's name,
+// payment state and a signed personal link to anyone who typed it. The
+// digits are collected in a UI box here, never typed into the chat, so they
+// stay out of the conversation transcript.
+let statusVerifySeq = 0;
+function promptStatusVerification(email, note) {
+  const container = document.getElementById("messages");
+  const id = "statusVerify" + (++statusVerifySeq);
+  const wrapper = document.createElement("div");
+  wrapper.className = "message assistant";
+  wrapper.innerHTML = `
+    <div class="bot-avatar">✈️</div>
+    <div class="email-capture">
+      <div class="email-capture-box">
+        <p>${note ? `<strong>${esc(note)}</strong><br>` : ""}To protect your information, enter the <strong>last 4 digits of the phone number</strong> you enrolled with.</p>
+        <div class="email-input-row">
+          <input type="text" id="${id}" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="1234" />
+          <button>Verify</button>
+        </div>
+      </div>
+    </div>
+  `;
+  container.appendChild(wrapper);
+  const input = wrapper.querySelector("input");
+  const btn = wrapper.querySelector("button");
+  const submit = () => {
+    const digits = (input.value || "").replace(/\D/g, "");
+    if (digits.length !== 4) { input.focus(); return; }
+    input.disabled = true; btn.disabled = true;
+    runStatusCheck(email, null, digits);
+  };
+  btn.addEventListener("click", submit);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+  container.scrollTop = container.scrollHeight;
+  input.focus();
+}
+
+// A status check that did not release any details. Shows a plain card and
+// tells the model what happened so it does not guess at the student's status.
+function statusCheckBlocked(html, systemNote) {
+  const container = document.getElementById("messages");
+  const card = document.createElement("div");
+  card.className = "message assistant";
+  card.innerHTML = `
+    <div class="bot-avatar">✈️</div>
+    <div class="status-card"><div class="status-card-inner not-found">${html}</div></div>`;
+  container.appendChild(card);
+  conversationHistory.push({ role: "user", content: `[SYSTEM: Status check not completed — ${systemNote} No enrollment details were released. Do not state or guess anything about this person's enrollment; if they ask, repeat the instruction on the card.]` });
+  conversationHistory.push({ role: "assistant", content: "Understood." });
+  container.scrollTop = container.scrollHeight;
+}
+
+async function runStatusCheck(email, reenable, phone4) {
   reenable = reenable || function () {};
   const emailLooksValid = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email);
   if (!emailLooksValid) {
@@ -1504,14 +1560,34 @@ async function runStatusCheck(email, reenable) {
   showTyping();
 
   try {
-    const res = await fetchProxyWithFallback(
-      `/api/enrollment-status?email=${encodeURIComponent(email)}`,
-      { method: "GET" }
-    );
+    const res = await fetchProxyWithFallback("/api/enrollment-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(phone4 ? { email, phone4 } : { email }),
+    });
     const data = await res.json();
     hideTyping();
 
     const container = document.getElementById("messages");
+
+    // Record exists but the caller has not proven it is theirs yet.
+    if (data.found && data.verified === false) {
+      if (data.noPhoneOnFile) {
+        statusCheckBlocked(
+          `<h3>We need to verify this one by email</h3><p>We can't confirm your identity online for this record. Please email <a href="mailto:info@aatatraining.org">info@aatatraining.org</a> from the address you enrolled with and we'll send your status.</p>`,
+          "this record has no phone number on file, so it cannot be verified online; the student must email info@aatatraining.org from the address they enrolled with.");
+      } else if (data.locked) {
+        statusCheckBlocked(
+          `<h3>Too many attempts</h3><p>For your security, status checks for this email are paused for about an hour. If you need help sooner, email <a href="mailto:info@aatatraining.org">info@aatatraining.org</a>.</p>`,
+          "too many incorrect verification attempts; lookups for this email are paused for about an hour. The student can email info@aatatraining.org.");
+      } else if (data.mismatch) {
+        const left = Number(data.attemptsLeft || 0);
+        promptStatusVerification(email, `Those digits don't match our records. ${left} ${left === 1 ? "try" : "tries"} left.`);
+      } else {
+        promptStatusVerification(email, "");
+      }
+      return;
+    }
 
     if (data.found && data.programTrack === "Texas") {
       // TEXAS student: totally different program (TWC funding via HCC,
