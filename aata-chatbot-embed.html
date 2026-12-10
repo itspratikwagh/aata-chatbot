@@ -1223,6 +1223,10 @@ CRITICAL FORMAT RULES for the marker:
   * Payment Received → Almost done, enrollment being finalized
   * Fully Enrolled → Welcome them, they're all set!
 
+## FUTURE CLASSES
+- AATA typically runs 4 Day classes and 2 Night classes a year, starting in roughly January, April, July and October.
+- A planned class date always appears in the class list. If it is not listed, it has not been announced: never invent a date. Offer the waitlist for future classes ([JOIN_WAITLIST] with classId "FUTURE" and the preference in notes) so they hear first when new dates are announced.
+
 ## ENROLLMENT FLOW CONVERSATION STRATEGY
 When a student says they want to enroll or are ready to sign up:
 1. First, ask: "Which state do you currently reside in?"
@@ -2316,7 +2320,9 @@ async function submitWaitlist(payload) {
       const headline = data.alreadyOnList ? "You're already on the waitlist" : "You're on the waitlist!";
       const body = data.alreadyOnList
         ? `You've been on the waitlist for <strong>${cls}</strong> since ${esc(data.requestDate || "earlier")}. Nothing else to do.`
-        : `We've added you to the waitlist for <strong>${cls}</strong>. If a seat opens, AATA will email you at <strong>${esc(payload.email || "")}</strong>.`;
+        : (data.futureClasses
+            ? `You're on our list for <strong>future classes</strong>. AATA will email you at <strong>${esc(payload.email || "")}</strong> when new class dates are announced.`
+            : `We've added you to the waitlist for <strong>${cls}</strong>. If a seat opens, AATA will email you at <strong>${esc(payload.email || "")}</strong>.`);
       card.innerHTML = `
         <div style="background:linear-gradient(135deg,#f0f9ff,#ecfeff);border:2px solid #00AEEF;border-radius:12px;padding:16px;">
           <strong style="color:#075985;font-size:15px;">✅ ${headline}</strong>
@@ -2329,6 +2335,8 @@ async function submitWaitlist(payload) {
         role: "user",
         content: data.alreadyOnList
           ? `[SYSTEM: Waitlist: student was ALREADY on the waitlist for "${data.className}" since ${data.requestDate}. The card shows this. Tell them in one short sentence that they're already on it and nothing more is needed.]`
+          : data.futureClasses
+          ? `[SYSTEM: Waitlist: student ADDED to the list for FUTURE classes (dates not yet announced). The card confirms it. Reply in one or two short sentences: AATA will email them when new class dates are announced; nothing else to do now. Do not give or guess any date.]`
           : `[SYSTEM: Waitlist: student ADDED to the waitlist for "${data.className}" (entry ${data.entryNumber || "created"}). The card confirms it. Reply in one or two short sentences: they're on the waitlist, AATA will email them if a seat opens, nothing else to do now. Do not promise a seat or estimate their chances.]`,
       });
       flushLog(false);
